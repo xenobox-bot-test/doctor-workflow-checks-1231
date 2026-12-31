@@ -1,0 +1,53 @@
+name: Artifacts
+on:
+  workflow_dispatch:
+    inputs:
+      n:
+        required: true
+jobs:
+  app:
+    runs-on: macos-15
+    steps:
+      - run: |
+          mkdir -p build/App.app/Contents/MacOS build/App.xcarchive/Products/Applications build/Kit.framework/Versions/A
+          cp /bin/echo build/App.app/Contents/MacOS/App
+          cp /bin/echo build/Kit.framework/Versions/A/Kit
+          ln -s A build/Kit.framework/Versions/Current
+          ln -s Versions/Current/Kit build/Kit.framework/Kit
+          cp -R build/App.app build/App.xcarchive/Products/Applications/
+          cp -R build/Kit.framework build/App.xcarchive/Products/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: direct
+          path: |
+            build/App.app
+            build/Kit.framework
+            build/App.xcarchive
+      - name: Pack app folders so they keep permissions and links
+        shell: bash
+        env:
+          COPYFILE_DISABLE: "1"
+          FOLDERS: "build/App.app\nbuild/*.framework\nbuild/App.xcarchive"
+        run: |
+          IFS=$'\n'
+          for folder in $FOLDERS; do
+            [ ! -d "$folder" ] || tar -cf "$folder.tar" -C "$(dirname "$folder")" "$(basename "$folder")"
+          done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: packed
+          path: |
+            build/App.app.tar
+            build/*.framework.tar
+            build/App.xcarchive.tar
+  check:
+    needs: app
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+      - run: |
+          for f in packed/*.tar; do tar -xf "$f" -C packed; done
+          look() { echo "$1 app=$(stat -c %a "$1/App.app/Contents/MacOS/App") kit=$(stat -c %a "$1/Kit.framework/Versions/A/Kit") archive=$(stat -c %a "$1/App.xcarchive/Products/Applications/App.app/Contents/MacOS/App") link=$(readlink "$1/Kit.framework/Versions/Current" || echo copy) archivelink=$(readlink "$1/App.xcarchive/Products/Kit.framework/Kit" || echo copy) junk=$(find "$1" -name '._*' | wc -l)"; }
+          look direct
+          look packed
+          test "$(look packed)" = "packed app=755 kit=755 archive=755 link=A archivelink=Versions/Current/Kit junk=0"
